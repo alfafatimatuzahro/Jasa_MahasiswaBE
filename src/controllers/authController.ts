@@ -79,6 +79,11 @@ export const login = async (req: Request, res: Response, next: NextFunction) => 
 
         const token = signUserToken(user);
 
+        try {
+            if (user?.id) {
+                await db.query("UPDATE users SET last_active_at = NOW() WHERE id = ?", [user.id]);
+            }
+        } catch (_) {}
         return res.status(200).json({
             message: "Login berhasil",
             token,
