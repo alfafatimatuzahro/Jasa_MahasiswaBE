@@ -11,7 +11,7 @@ export const ChatModel = {
                 u.id AS counterpart_id,
                 u.nama AS counterpart_name,
                 u.jurusan AS counterpart_department,
-                IF(u.last_active_at IS NOT NULL AND u.last_active_at >= DATE_SUB(NOW(), INTERVAL 3 MINUTE), 1, 0) AS is_online,
+                IF(u.last_active_at IS NOT NULL , 1, 0) AS is_online,
                 (
                     SELECT o.id FROM orders o
                     WHERE (o.buyer_id = ? AND o.seller_id = u.id) OR (o.seller_id = ? AND o.buyer_id = u.id)

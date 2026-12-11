@@ -81,7 +81,8 @@ export const login = async (req: Request, res: Response, next: NextFunction) => 
 
         try {
             if (user?.id) {
-                await db.query("UPDATE users SET last_active_at = NOW() WHERE id = ?", [user.id]);
+                try { await pool.query("ALTER TABLE users ADD COLUMN last_active_at DATETIME NULL"); } catch (_) {}
+                await pool.query("UPDATE users SET last_active_at = NOW() WHERE id = ?", [user.id]);
             }
         } catch (_) {}
         return res.status(200).json({

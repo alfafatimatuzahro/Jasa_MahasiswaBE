@@ -8,7 +8,7 @@ import path from 'path';
 // 1. Statistik Dashboard (Mengambil jumlah order & user real-time)
 export const getDashboardStats = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const [users] = await pool.query('SELECT COUNT(*) as total_users FROM users WHERE role = "mahasiswa"');
+        const [users] = await pool.query('SELECT COUNT(*) as total_users FROM users WHERE role = "mahasiswa" ORDER BY id DESC');
         const [orders] = await pool.query('SELECT COUNT(*) as total_transactions FROM orders');
         const [pendingKtm] = await pool.query('SELECT COUNT(*) as pending_ktm FROM users WHERE ktm_status = "menunggu_verifikasi"');
 
