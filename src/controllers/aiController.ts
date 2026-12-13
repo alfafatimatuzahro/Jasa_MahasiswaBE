@@ -5,14 +5,45 @@ import db from '../config/db';
 
 dotenv.config();
 
-const MODELS_PRIORITY = ['gemini-2.5-flash-lite', 'gemini-3.8-flash'];
+const MODELS_PRIORITY = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
+// Kamus sinonim luas sesuai bahasa sehari-hari mahasiswa
 const SYNONYMS: Record<string, string[]> = {
-  coding: ['coding', 'web', 'website', 'aplikasi', 'program', 'pemrograman', 'it', 'react', 'flutter', 'laravel', 'frontend', 'backend', 'html', 'css', 'js', 'python', 'java'],
-  desain: ['desain', 'design', 'ppt', 'presentasi', 'poster', 'logo', 'canva', 'grafis', 'ui', 'ux', 'figma', 'banner'],
-  data: ['data', 'spss', 'skripsi', 'statistik', 'olah', 'excel', 'analisis', 'kuesioner'],
-  ketik: ['ketik', 'tulis', 'makalah', 'jurnal', 'dokumen', 'word', 'tugas', 'laporan', 'parafrase'],
+  coding: [
+    'coding', 'ngoding', 'koding', 'web', 'website', 'aplikasi', 'app', 'mobile',
+    'program', 'pemrograman', 'it', 'react', 'flutter', 'laravel', 'node', 'nodejs',
+    'frontend', 'front end', 'backend', 'back end', 'fullstack', 'html', 'css',
+    'javascript', 'js', 'typescript', 'ts', 'python', 'java', 'php', 'sql', 'database', 'bug', 'error'
+  ],
+  desain: [
+    'desain', 'design', 'ppt', 'powerpoint', 'presentasi', 'slide', 'poster',
+    'logo', 'canva', 'grafis', 'ui', 'ux', 'figma', 'banner', 'pamflet', 'brosur',
+    'infografis', 'feed', 'instagram', 'ilustrasi', 'edit', 'editing', 'video'
+  ],
+  data: [
+    'data', 'spss', 'skripsi', 'statistik', 'statistika', 'olah', 'mengolah',
+    'excel', 'analisis', 'analisa', 'kuesioner', 'regresi', 'validitas', 'reliabilitas', 'tabel', 'grafik'
+  ],
+  ketik: [
+    'ketik', 'ngetik', 'tulis', 'menulis', 'makalah', 'jurnal', 'artikel', 'dokumen',
+    'word', 'laporan', 'praktikum', 'paper', 'essay', 'esai', 'parafrase', 'turnitin',
+    'rangkum', 'resume', 'translate', 'terjemah', 'inggris'
+  ],
+  tugas: [
+    'tugas', 'joki', 'kuliah', 'matkul', 'ujian', 'kuis', 'quiz', 'uts', 'uas', 'pr', 'bantuan'
+  ],
 };
+
+// Kata-kata umum yang diabaikan saat ekstraksi kata kunci
+const STOP_WORDS = new Set([
+  'carikan', 'cari', 'cariin', 'jasa', 'layanan', 'harga', 'harganya', 'budget', 'bajet',
+  'yang', 'untuk', 'buat', 'nya', 'bantu', 'bantuin', 'tolong', 'mau', 'butuh', 'perlu',
+  'under', 'dibawah', 'bawah', 'diatas', 'atas', 'minimal', 'min', 'maksimal', 'maks', 'max',
+  'mulai', 'lebih', 'dari', 'kurang', 'sampai', 'hingga', 'antara', 'kisaran', 'sekitar',
+  'ada', 'apa', 'aja', 'saja', 'dong', 'nih', 'kak', 'admin', 'hai', 'halo',
+  'semua', 'seluruh', 'daftar', 'list', 'katalog', 'rekomendasi', 'rekomendasiin',
+  'paling', 'murah', 'termurah', 'hemat', 'terjangkau', 'mahal', 'termahal', 'bagus', 'terbaik'
+]);
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -55,6 +86,14 @@ async function generateWithFallback(ai: GoogleGenAI, baseParams: any) {
   throw lastError;
 }
 
+function parseNominal(rawNum: string, unit?: string): number {
+  const cleanNum = Number(rawNum.replace(/\./g, '').replace(/,/g, ''));
+  if (unit && /^(rb|ribu|k)$/i.test(unit)) {
+    return cleanNum * 1000;
+  }
+  return cleanNum < 1000 ? cleanNum * 1000 : cleanNum;
+}
+
 function fallbackDatabaseSearch(message: string, services: any[]) {
   if (!services || services.length === 0) {
     return {
@@ -63,105 +102,182 @@ function fallbackDatabaseSearch(message: string, services: any[]) {
     };
   }
 
-  const lower = message.toLowerCase();
-  const budgetMatch = lower.match(/(\d+)\s*(rb|ribu|k)?/);
-  let budgetAmount: number | null = null;
+  const lower = message.toLowerCase().trim();
 
-  const isMinBudget = /(ke\s*atas|keatas|minimal|min|lebih\s*dari|di\s*atas|diatas|mulai)/.test(lower);
-  const isMaxBudget = /(under|di\s*bawah|dibawah|maksimal|maks|max|kurang\s*dari)/.test(lower);
+  // 1. Deteksi apakah user ingin melihat seluruh katalog jasa
+  const isShowAll =
+    /(semua\s*jasa|seluruh\s*jasa|tampilkan\s*semua|lihat\s*semua|daftar\s*jasa|list\s*jasa|katalog|jasa\s*apa\s*(aja|saja))/.test(
+      lower
+    );
 
-  if (budgetMatch) {
-    const num = parseInt(budgetMatch[1], 10);
-    budgetAmount = num < 1000 ? num * 1000 : num;
+  // 2. Deteksi pengurutan harga (termurah / termahal)
+  const sortCheapest = /(termurah|paling\s*murah|murah|hemat|terjangkau)/.test(lower);
+  const sortExpensive = /(termahal|paling\s*mahal|mahal|premium)/.test(lower);
+
+  // 3. Deteksi rentang harga (contoh: "20rb sampai 60rb" atau "20k - 50k")
+  let minBudget: number | null = null;
+  let maxBudget: number | null = null;
+  let targetBudget: number | null = null;
+
+  const rangeMatch = lower.match(
+    /(\d[\d.]*)\s*(rb|ribu|k)?\s*(?:-|sampai|hingga|sd|s\/d)\s*(\d[\d.]*)\s*(rb|ribu|k)?/
+  );
+
+  if (rangeMatch) {
+    const val1 = parseNominal(rangeMatch[1], rangeMatch[2] || rangeMatch[4]);
+    const val2 = parseNominal(rangeMatch[3], rangeMatch[4]);
+    minBudget = Math.min(val1, val2);
+    maxBudget = Math.max(val1, val2);
+  } else {
+    const singleMatch = lower.match(/(\d[\d.]*)\s*(rb|ribu|k)?/);
+    if (singleMatch) {
+      const amount = parseNominal(singleMatch[1], singleMatch[2]);
+      const isMin = /(ke\s*atas|keatas|minimal|min|lebih\s*dari|di\s*atas|diatas|mulai)/.test(lower);
+      const isMax = /(under|di\s*bawah|dibawah|maksimal|maks|max|kurang\s*dari)/.test(lower);
+
+      if (isMin) {
+        minBudget = amount;
+      } else if (isMax) {
+        maxBudget = amount;
+      } else {
+        targetBudget = amount;
+        maxBudget = amount;
+      }
+    }
   }
 
-  const stopWords = [
-    'carikan', 'cari', 'jasa', 'harga', 'budget', 'yang', 'untuk', 'nya', 'harganya',
-    'bantu', 'tolong', 'buat', 'mau', 'butuh', 'under', 'dibawah', 'bawah',
-    'diatas', 'atas', 'minimal', 'maksimal', 'mulai', 'lebih', 'dari', 'ada', 'apa', 'saja'
-  ];
-
-  const keywords = lower
+  // 4. Ekstraksi kata kunci bersih
+  const cleanedTokens = lower
     .replace(/[^\w\s]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length > 2 && !stopWords.includes(w) && !/^\d+(rb|ribu|k)?$/.test(w));
+    .filter((w) => w.length > 1 && !STOP_WORDS.has(w) && !/^\d+(rb|ribu|k)?$/.test(w));
 
-  const matchKeyword = (s: any) => {
-    if (keywords.length === 0) return true;
-    const text = `${s.title} ${s.category} ${s.description || ''}`.toLowerCase();
-    return keywords.some((k) => {
-      const related = SYNONYMS[k] || [k];
-      return related.some((syn) => text.includes(syn));
+  const keywords = [...cleanedTokens];
+  if (lower.includes('front end')) keywords.push('front end');
+  if (lower.includes('back end')) keywords.push('back end');
+
+  // 5. Hitung skor relevansi tiap jasa berdasarkan kecocokan judul, kategori, & deskripsi
+  const calculateRelevanceScore = (s: any): number => {
+    if (isShowAll || keywords.length === 0) return 1;
+
+    const title = String(s.title || '').toLowerCase();
+    const category = String(s.category || '').toLowerCase();
+    const desc = String(s.description || '').toLowerCase();
+
+    let score = 0;
+    for (const kw of keywords) {
+      const expandedTerms = SYNONYMS[kw] || [kw];
+      for (const term of expandedTerms) {
+        if (title.includes(term)) score += 5;
+        if (category.includes(term)) score += 3;
+        if (desc.includes(term)) score += 1;
+      }
+    }
+    return score;
+  };
+
+  const matchBudget = (s: any): boolean => {
+    const price = Number(s.price);
+    if (minBudget !== null && price < minBudget) return false;
+    if (maxBudget !== null && price > maxBudget) return false;
+    return true;
+  };
+
+  const sortResults = (list: any[]) => {
+    return [...list].sort((a, b) => {
+      if (sortCheapest) return Number(a.price) - Number(b.price);
+      if (sortExpensive) return Number(b.price) - Number(a.price);
+      if (targetBudget !== null) {
+        const diffA = Math.abs(Number(a.price) - targetBudget);
+        const diffB = Math.abs(Number(b.price) - targetBudget);
+        if (diffA !== diffB) return diffA - diffB;
+      }
+      return b._score - a._score;
     });
   };
 
-  const matchBudget = (s: any) => {
-    if (budgetAmount === null) return true;
-    const price = Number(s.price);
-    if (isMinBudget) return price >= budgetAmount;
-    if (isMaxBudget) return price <= budgetAmount;
-    return price <= budgetAmount; // jika "harga 50000", izinkan <= 50000 tapi urutkan yang paling dekat dengan 50000 dulu
-  };
+  const scoredServices = services.map((s) => ({
+    ...s,
+    _score: calculateRelevanceScore(s),
+  }));
 
-  // Urutkan agar harga yang paling mendekati / sama dengan target budget muncul di paling atas
-  const sortByClosestBudget = (list: any[]) => {
-    if (budgetAmount === null) return list;
-    return [...list].sort(
-      (a, b) => Math.abs(Number(a.price) - budgetAmount!) - Math.abs(Number(b.price) - budgetAmount!)
-    );
-  };
-
-  const budgetLabel = budgetAmount
-    ? isMinBudget
-      ? ` (budget minimal Rp${budgetAmount.toLocaleString('id-ID')})`
-      : isMaxBudget
-        ? ` (budget maksimal Rp${budgetAmount.toLocaleString('id-ID')})`
-        : ` (kisaran budget Rp${budgetAmount.toLocaleString('id-ID')})`
-    : '';
-
-  // 1. Cari yang cocok kata kunci DAN budget, diurutkan dari yang paling mendekati target harga
-  const exactMatched = sortByClosestBudget(
-    services.filter((s) => matchKeyword(s) && matchBudget(s))
-  );
-
-  if (exactMatched.length > 0) {
-    return {
-      reply: `Berikut rekomendasi jasa yang sesuai dengan kebutuhanmu${budgetLabel}:`,
-      recommended_services: exactMatched.slice(0, 5).map((s) => ({
-        id: s.id,
-        title: s.title,
-        category: s.category,
-        price: Number(s.price),
-      })),
-    };
-  }
-
-  // 2. Jika kategori cocok tapi rentang harga belum ada, tawarkan opsi yang tersedia
-  const keywordOnlyMatched = sortByClosestBudget(
-    services.filter((s) => matchKeyword(s))
-  );
-  if (keywordOnlyMatched.length > 0) {
-    return {
-      reply: `Belum ada jasa${budgetLabel}, namun berikut pilihan jasa serupa yang tersedia di database:`,
-      recommended_services: keywordOnlyMatched.slice(0, 5).map((s) => ({
-        id: s.id,
-        title: s.title,
-        category: s.category,
-        price: Number(s.price),
-      })),
-    };
-  }
-
-  // 3. Jika belum spesifik, tampilkan contoh jasa yang tersedia
-  return {
-    reply:
-      'Berikut beberapa layanan yang sedang tersedia di Jasa Mahasiswa. Ceritakan detail tugas atau budget-mu agar pencariannya lebih pas:',
-    recommended_services: services.slice(0, 5).map((s) => ({
+  const formatOutput = (list: any[]) =>
+    list.slice(0, 10).map((s) => ({
       id: s.id,
       title: s.title,
       category: s.category,
       price: Number(s.price),
-    })),
+    }));
+
+  let budgetInfo = '';
+  if (minBudget !== null && maxBudget !== null) {
+    budgetInfo = ` (rentang Rp${minBudget.toLocaleString('id-ID')} – Rp${maxBudget.toLocaleString('id-ID')})`;
+  } else if (minBudget !== null) {
+    budgetInfo = ` (minimal Rp${minBudget.toLocaleString('id-ID')})`;
+  } else if (maxBudget !== null) {
+    budgetInfo = ` (maksimal Rp${maxBudget.toLocaleString('id-ID')})`;
+  }
+
+  // Skenario A: User minta tampilkan semua jasa
+  if (isShowAll && minBudget === null && maxBudget === null) {
+    const allSorted = sortResults(scoredServices);
+    return {
+      reply: `Berikut seluruh ${allSorted.length} layanan jasa yang tersedia saat ini:`,
+      recommended_services: formatOutput(allSorted),
+    };
+  }
+
+  // Skenario B: Cocok kata kunci DAN budget
+  const exactMatches = sortResults(
+    scoredServices.filter((s) => s._score > 0 && matchBudget(s))
+  );
+
+  if (exactMatches.length > 0) {
+    const label = sortCheapest
+      ? ' dari harga paling terjangkau'
+      : sortExpensive
+        ? ' dari kategori layanan tertinggi'
+        : '';
+    return {
+      reply: `Berikut rekomendasi jasa yang cocok untukmu${budgetInfo}${label}:`,
+      recommended_services: formatOutput(exactMatches),
+    };
+  }
+
+  // Skenario C: Kata kunci cocok, tapi di luar budget
+  const keywordOnlyMatches = sortResults(scoredServices.filter((s) => s._score > 0));
+  if (keywordOnlyMatches.length > 0) {
+    return {
+      reply: `Belum ditemukan jasa yang pas dengan budget tersebut${budgetInfo}, namun berikut pilihan jasa terkait yang tersedia:`,
+      recommended_services: formatOutput(keywordOnlyMatches),
+    };
+  }
+
+  // Skenario D: Budget cocok, tapi kata kunci spesifik tidak ditemukan
+  if (minBudget !== null || maxBudget !== null) {
+    const budgetOnlyMatches = sortResults(scoredServices.filter((s) => matchBudget(s)));
+    if (budgetOnlyMatches.length > 0) {
+      return {
+        reply: `Berikut pilihan jasa yang masuk dalam budget-mu${budgetInfo}:`,
+        recommended_services: formatOutput(budgetOnlyMatches),
+      };
+    }
+  }
+
+  // Skenario E: Kata kunci spesifik tidak ditemukan di database
+  if (keywords.length > 0 && !isShowAll) {
+    const queryLabel = keywords.join(' ');
+    return {
+      reply: `Maaf, jasa "${queryLabel}" belum tersedia saat ini di Jasa Mahasiswa. Kamu bisa ketik "semua jasa" untuk melihat layanan yang tersedia saat ini.`,
+      recommended_services: [],
+    };
+  }
+
+  const fallbackAll = sortResults(scoredServices);
+  return {
+    reply:
+      'Berikut daftar jasa yang tersedia di Jasa Mahasiswa. Kamu bisa mencari berdasarkan kategori (Coding, Desain, Tugas, Ketik) atau budget (misal: "jasa desain di bawah 80rb"):',
+    recommended_services: formatOutput(fallbackAll),
   };
 }
 
@@ -203,15 +319,17 @@ export const chatWithAsistenJasa = async (req: Request, res: Response) => {
         : 'Tidak ada jasa yang tersedia saat ini.';
 
     const systemInstruction = `
-Kamu adalah "Asisten Jasa" di aplikasi Jasa Mahasiswa.
-Tugasmu membantu mahasiswa menemukan jasa yang sesuai dengan kebutuhan tugas dan budget mereka.
+Kamu adalah "Asisten Jasa" di aplikasi Jasa Mahasiswa yang ramah, cerdas, dan membantu mahasiswa menemukan jasa terbaik.
 
-ATURAN KETAT:
-1. Kamu HANYA BOLEH merekomendasikan jasa yang ada di dalam DATA DATABASE berikut:
+DATA DATABASE LAYANAN AKTIF:
 ${daftarJasaKonteks}
-2. DILARANG KERAS mengarang, menebak, atau menyebutkan layanan/harga di luar DATA DATABASE tersebut.
-3. Jika user mencari harga tertentu (misal Rp50.000), prioritaskan jasa yang harganya sama atau paling mendekati angka tersebut.
-4. Jika tidak ada jasa yang cocok di database, katakan dengan sopan bahwa jasa tersebut belum tersedia dan tawarkan kategori yang ada di database.
+
+ATURAN WAJIB:
+1. Kamu HANYA BOLEH merekomendasikan jasa yang ada di dalam DATA DATABASE LAYANAN AKTIF di atas. DILARANG mengarang nama jasa atau harga di luar data tersebut.
+2. Jika user meminta "semua jasa", "lihat semua", atau "katalog", masukkan SEMUA item dari DATA DATABASE ke dalam recommended_services.
+3. Pahami maksud/sinonim kebutuhan user secara cerdas (misal: "bikin web / react / flutter" cocok dengan kategori Coding atau Front End; "bikin poster / ppt / canva" cocok dengan Desain; "makalah / laporan / skripsi" cocok dengan Ketik atau Tugas).
+4. Jika user menyebut budget (misal "di bawah 50rb", "antara 20rb sampai 80rb", atau "termurah"), saring dan urutkan jasa yang paling sesuai dengan budget tersebut.
+5. Jika jasa yang dicari user benar-benar tidak tersedia atau tidak relevan dengan data database (misalnya user mencari jasa menggambar, ojek, atau jasa lain yang tidak ada), katakan dengan jujur dan ramah bahwa jasa tersebut belum tersedia saat ini, dan kosongkan recommended_services ([]).
 `;
 
     let aiData: any;
@@ -228,7 +346,7 @@ ${daftarJasaKonteks}
             properties: {
               reply: {
                 type: Type.STRING,
-                description: 'Balasan ramah dari Asisten Jasa untuk user.',
+                description: 'Balasan ramah dan informatif dari Asisten Jasa.',
               },
               recommended_services: {
                 type: Type.ARRAY,
@@ -252,7 +370,7 @@ ${daftarJasaKonteks}
 
       aiData = JSON.parse(response?.text || '{}');
     } catch (aiErr: any) {
-      console.warn('Gemini padat/timeout, beralih ke pencarian database lokal:', aiErr?.message);
+      console.warn('Gemini padat/timeout/error, beralih ke pencarian cerdas lokal:', aiErr?.message);
       aiData = fallbackDatabaseSearch(String(message), services);
     }
 
