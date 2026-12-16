@@ -1,9 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
-import { put } from '@vercel/blob';
 import pool from '../config/db';
-import fs from 'fs';
-import path from 'path';
 
 // 1. Statistik Dashboard (Mengambil jumlah order & user real-time)
 export const getDashboardStats = async (req: Request, res: Response, next: NextFunction) => {
@@ -169,6 +166,16 @@ export const updateAdminProfile = async (req: Request, res: Response, next: Next
 
     try {
         if (new_password && new_password.trim() !== '') {
+            // Validasi syarat password: min 8 karakter, huruf kapital, huruf kecil, angka, dan simbol
+            const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
+            if (!passwordRegex.test(new_password)) {
+                res.status(400).json({
+                    success: false,
+                    message: 'Password baru harus minimal 8 karakter serta mengandung kombinasi huruf kapital, huruf kecil, angka, dan simbol!'
+                });
+                return;
+            }
+
             const hashedPassword = await bcrypt.hash(new_password, 10);
             await pool.query(
                 'UPDATE users SET nama = ?, email = ?, no_hp = ?, avatar_url = COALESCE(?, avatar_url), password = ? WHERE id = ?',
@@ -193,28 +200,17 @@ export const updateAdminProfile = async (req: Request, res: Response, next: Next
     }
 };
 
-// 10. Upload Foto Profil Admin (Simpan ke folder lokal /uploads milik Backend Mobile)
+// 10. Upload Foto Profil Admin (Simpan sebagai Base64 ke Database agar kompatibel dengan Vercel)
 export const uploadAdminAvatar = async (req: Request, res: Response, next: NextFunction) => {
     try {
         if (!req.file) {
             return res.status(400).json({ success: false, message: 'File foto tidak ditemukan.' });
         }
 
-        const safeName = req.file.originalname.replace(/\s+/g, '-');
-        const filename = 'admin-' + Date.now() + '-' + safeName;
-
-        // Pastikan folder uploads/ tersedia
-        const uploadDir = path.join(process.cwd(), 'uploads');
-        if (!fs.existsSync(uploadDir)) {
-            fs.mkdirSync(uploadDir, { recursive: true });
-        }
-
-        // Simpan file gambar ke folder uploads/
-        fs.writeFileSync(path.join(uploadDir, filename), req.file.buffer);
-        const finalAvatarUrl = 'http://localhost:3000/uploads/' + filename;
+        const base64Image = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
 
         // Update kolom avatar_url untuk akun admin di database
-        await pool.query('UPDATE users SET avatar_url = ? WHERE role = "admin"', [finalAvatarUrl]);
+        await pool.query('UPDATE users SET avatar_url = ? WHERE role = "admin"', [base64Image]);
 
         await pool.query(
             'INSERT INTO admin_activity_logs (admin_id, action, target_type, target_id, keterangan) VALUES (?, ?, ?, ?, ?)',
@@ -223,7 +219,7 @@ export const uploadAdminAvatar = async (req: Request, res: Response, next: NextF
 
         res.status(200).json({
             success: true,
-            url: finalAvatarUrl,
+            url: base64Image,
             message: 'Foto profil berhasil diunggah!',
         });
     } catch (error) {
@@ -258,6 +254,7 @@ export const moderateService = async (req: Request, res: Response, next: NextFun
         next(error);
     }
 };
+
 // Verifikasi Bukti Pembayaran E-Wallet / Midtrans oleh Admin
 export const verifyTransactionPayment = async (req: Request, res: Response, next: NextFunction) => {
     const { id } = req.params;
@@ -296,6 +293,7 @@ export const verifyTransactionPayment = async (req: Request, res: Response, next
         next(error);
     }
 };
+
 // Ambil Log Percakapan Pembeli & Penjual berdasarkan ID Transaksi (Read-Only untuk Admin)
 export const getTransactionChatLogs = async (req: Request, res: Response, next: NextFunction) => {
     try {
