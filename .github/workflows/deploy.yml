@@ -1,0 +1,12 @@
+name: Trigger Vercel Deploy
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Vercel Deploy Hook
+        run: curl -X POST "https://api.vercel.com/v1/integrations/deploy/prj_kY51tAFZdU0scj1pUj7b67rUYF1c/XMkVlkXfZc"
