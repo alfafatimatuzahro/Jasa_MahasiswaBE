@@ -1,14 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
-import { put } from '@vercel/blob';
 import pool from '../config/db';
-import fs from 'fs';
-import path from 'path';
 
 // 1. Statistik Dashboard (Mengambil jumlah order & user real-time)
 export const getDashboardStats = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const [users] = await pool.query('SELECT COUNT(*) as total_users FROM users WHERE role = "mahasiswa"');
+        const [users] = await pool.query('SELECT COUNT(*) as total_users FROM users WHERE role = "mahasiswa" ORDER BY id DESC');
         const [orders] = await pool.query('SELECT COUNT(*) as total_transactions FROM orders');
         const [pendingKtm] = await pool.query('SELECT COUNT(*) as pending_ktm FROM users WHERE ktm_status = "menunggu_verifikasi"');
 
@@ -193,28 +190,17 @@ export const updateAdminProfile = async (req: Request, res: Response, next: Next
     }
 };
 
-// 10. Upload Foto Profil Admin (Simpan ke folder lokal /uploads milik Backend Mobile)
+// 10. Upload Foto Profil Admin (Simpan sebagai Base64 ke Database agar kompatibel dengan Vercel)
 export const uploadAdminAvatar = async (req: Request, res: Response, next: NextFunction) => {
     try {
         if (!req.file) {
             return res.status(400).json({ success: false, message: 'File foto tidak ditemukan.' });
         }
 
-        const safeName = req.file.originalname.replace(/\s+/g, '-');
-        const filename = 'admin-' + Date.now() + '-' + safeName;
-
-        // Pastikan folder uploads/ tersedia
-        const uploadDir = path.join(process.cwd(), 'uploads');
-        if (!fs.existsSync(uploadDir)) {
-            fs.mkdirSync(uploadDir, { recursive: true });
-        }
-
-        // Simpan file gambar ke folder uploads/
-        fs.writeFileSync(path.join(uploadDir, filename), req.file.buffer);
-        const finalAvatarUrl = 'http://localhost:3000/uploads/' + filename;
+        const base64Image = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
 
         // Update kolom avatar_url untuk akun admin di database
-        await pool.query('UPDATE users SET avatar_url = ? WHERE role = "admin"', [finalAvatarUrl]);
+        await pool.query('UPDATE users SET avatar_url = ? WHERE role = "admin"', [base64Image]);
 
         await pool.query(
             'INSERT INTO admin_activity_logs (admin_id, action, target_type, target_id, keterangan) VALUES (?, ?, ?, ?, ?)',
@@ -223,7 +209,7 @@ export const uploadAdminAvatar = async (req: Request, res: Response, next: NextF
 
         res.status(200).json({
             success: true,
-            url: finalAvatarUrl,
+            url: base64Image,
             message: 'Foto profil berhasil diunggah!',
         });
     } catch (error) {
@@ -258,6 +244,7 @@ export const moderateService = async (req: Request, res: Response, next: NextFun
         next(error);
     }
 };
+
 // Verifikasi Bukti Pembayaran E-Wallet / Midtrans oleh Admin
 export const verifyTransactionPayment = async (req: Request, res: Response, next: NextFunction) => {
     const { id } = req.params;
@@ -292,6 +279,57 @@ export const verifyTransactionPayment = async (req: Request, res: Response, next
                 message: "Status tidak valid. Gunakan 'lunas' atau 'ditolak'."
             });
         }
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Ambil Log Percakapan Pembeli & Penjual berdasarkan ID Transaksi (Read-Only untuk Admin)
+export const getTransactionChatLogs = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const orderId = Number(req.params.id);
+        if (!orderId) {
+            return res.status(400).json({ success: false, message: "ID transaksi tidak valid" });
+        }
+
+        const [orderRows]: any = await pool.query(
+            `SELECT o.id, o.buyer_id, o.seller_id, b.nama AS buyer_name, s.nama AS seller_name
+             FROM orders o
+             LEFT JOIN users b ON o.buyer_id = b.id
+             LEFT JOIN users s ON o.seller_id = s.id
+             WHERE o.id = ? LIMIT 1`,
+            [orderId]
+        );
+
+        if (!orderRows || orderRows.length === 0) {
+            return res.status(404).json({ success: false, message: "Transaksi tidak ditemukan" });
+        }
+
+        const order = orderRows[0];
+
+        const [messages]: any = await pool.query(
+            `SELECT m.id, m.order_id, m.sender_id, m.receiver_id, m.message, m.file_url, m.file_name, m.created_at,
+                    u.nama AS sender_name
+             FROM chat_messages m
+             LEFT JOIN users u ON m.sender_id = u.id
+             WHERE m.order_id = ?
+                OR (m.sender_id = ? AND m.receiver_id = ?)
+                OR (m.sender_id = ? AND m.receiver_id = ?)
+             ORDER BY m.created_at ASC, m.id ASC`,
+            [orderId, order.buyer_id, order.seller_id, order.seller_id, order.buyer_id]
+        );
+
+        return res.status(200).json({
+            success: true,
+            order: {
+                id: order.id,
+                buyer_id: order.buyer_id,
+                seller_id: order.seller_id,
+                buyer_name: order.buyer_name,
+                seller_name: order.seller_name,
+            },
+            data: messages,
+        });
     } catch (error) {
         next(error);
     }

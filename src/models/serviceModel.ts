@@ -61,7 +61,7 @@ export const ServiceModel = {
             SELECT 
                 s.id, s.category_id, s.judul, s.harga, s.rating, s.review_count, s.banner_url,
                 c.nama AS nama_kategori,
-                u.nama AS nama_penjual, u.jurusan AS jurusan_penjual, u.foto_url AS foto_penjual
+                u.nama AS nama_penjual, u.jurusan AS jurusan_penjual, u.foto_url AS foto_penjual, (CASE WHEN u.last_active_at IS NOT NULL  THEN 1 ELSE 0 END) AS is_seller_online
             FROM services s
             JOIN users u ON s.seller_id = u.id
             LEFT JOIN categories c ON s.category_id = c.id

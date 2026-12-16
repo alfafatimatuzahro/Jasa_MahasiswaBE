@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import fs from "fs";
 import path from "path";
 import { OrderModel } from "../models/orderModel";
+import pool from "../config/db";
 // @ts-ignore
 import midtransClient from "midtrans-client";
 
@@ -13,6 +14,37 @@ const ALLOWED_STATUSES = [
     "selesai",
     "dibatalkan"
 ];
+
+// Pemetaan Payment Link Midtrans per Jasa
+const SERVICE_PAYMENT_LINKS: Record<string, string> = {
+    "jasa ketik laporan": "https://app.sandbox.midtrans.com/payment-links/b2d0e364-df03-4c6f-b906-0500dc404812-B3ZEjFBg",
+    "jasa desain poster": "https://app.sandbox.midtrans.com/payment-links/fbbff21c-39f8-4177-af46-b4099bafd049-l4ayQQLY",
+    "jasa semua tugas": "https://app.sandbox.midtrans.com/payment-links/02cec0b7-d040-49f4-9206-2987556867ef-5RakCDkf",
+    "front end": "https://app.sandbox.midtrans.com/payment-links/f744fd0a-aa7c-454b-a541-1feebe1764d0-eSn86xrU",
+    "frontend": "https://app.sandbox.midtrans.com/payment-links/f744fd0a-aa7c-454b-a541-1feebe1764d0-eSn86xrU"
+};
+
+async function resolveServicePaymentLink(serviceId: number): Promise<string | null> {
+    try {
+        const [rows]: any = await pool.query(
+            "SELECT judul FROM services WHERE id = ? LIMIT 1",
+            [serviceId]
+        );
+        const judul = (rows?.[0]?.judul || "").toString().trim().toLowerCase();
+        if (judul && SERVICE_PAYMENT_LINKS[judul]) {
+            return SERVICE_PAYMENT_LINKS[judul];
+        }
+        // Cek kecocokan parsial jika judul sedikit berbeda
+        for (const [key, link] of Object.entries(SERVICE_PAYMENT_LINKS)) {
+            if (judul.includes(key)) {
+                return link;
+            }
+        }
+    } catch (err) {
+        console.error("Gagal cek judul jasa untuk payment link:", err);
+    }
+    return process.env.MIDTRANS_PAYMENT_LINK || null;
+}
 
 export const createOrder = async (req: Request, res: Response) => {
     try {
@@ -39,7 +71,7 @@ export const createOrder = async (req: Request, res: Response) => {
             metode_pembayaran: metode_pembayaran || "QRIS / Transfer"
         });
 
-        let snapUrl: string | null = process.env.MIDTRANS_PAYMENT_LINK || null;
+        let snapUrl: string | null = await resolveServicePaymentLink(Number(service_id));
         let snapToken: string | null = null;
         const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
 
