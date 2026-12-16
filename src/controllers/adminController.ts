@@ -166,6 +166,16 @@ export const updateAdminProfile = async (req: Request, res: Response, next: Next
 
     try {
         if (new_password && new_password.trim() !== '') {
+            // Validasi syarat password: min 8 karakter, huruf kapital, huruf kecil, angka, dan simbol
+            const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
+            if (!passwordRegex.test(new_password)) {
+                res.status(400).json({
+                    success: false,
+                    message: 'Password baru harus minimal 8 karakter serta mengandung kombinasi huruf kapital, huruf kecil, angka, dan simbol!'
+                });
+                return;
+            }
+
             const hashedPassword = await bcrypt.hash(new_password, 10);
             await pool.query(
                 'UPDATE users SET nama = ?, email = ?, no_hp = ?, avatar_url = COALESCE(?, avatar_url), password = ? WHERE id = ?',
