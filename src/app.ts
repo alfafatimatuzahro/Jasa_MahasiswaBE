@@ -28,6 +28,10 @@ app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 // Akses publik untuk folder foto sampul jasa
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 
+app.get('/', (req: Request, res: Response) => {
+  res.json({ status: 'OK', message: 'API Jasa Mahasiswa aktif!' });
+});
+
 // Pendaftaran Route Admin
 app.use('/api/admin', adminRouter);
 
