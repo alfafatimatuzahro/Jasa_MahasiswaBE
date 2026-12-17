@@ -1,25 +1,14 @@
 import { Request, Response } from 'express';
-import fs from 'fs';
-import path from 'path';
 import { ServiceModel } from '../models/serviceModel';
 
 const saveBannerFromBase64 = (bannerBase64?: string): string | null => {
     if (!bannerBase64 || typeof bannerBase64 !== 'string') return null;
+
+    // Pastikan formatnya valid Base64 image, lalu langsung simpan string-nya ke database
     const matches = bannerBase64.match(/^data:image\/([a-zA-Z0-9]+);base64,(.+)$/);
     if (!matches || matches.length !== 3) return null;
 
-    const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
-    const base64Data = matches[2];
-    const uploadDir = path.join(process.cwd(), 'uploads');
-
-    if (!fs.existsSync(uploadDir)) {
-        fs.mkdirSync(uploadDir, { recursive: true });
-    }
-
-    const fileName = `service-${Date.now()}.${ext}`;
-    const filePath = path.join(uploadDir, fileName);
-    fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
-    return `/uploads/${fileName}`;
+    return bannerBase64;
 };
 
 export const getPendingServices = async (req: Request, res: Response) => {
@@ -38,6 +27,7 @@ export const getPendingServices = async (req: Request, res: Response) => {
         res.status(500).json({ message: "Gagal mengambil daftar moderasi jasa" });
     }
 };
+
 export const getServices = async (req: Request, res: Response) => {
     try {
         const services = await ServiceModel.getAllActiveServices();
@@ -132,17 +122,6 @@ export const createService = async (req: Request, res: Response) => {
                 harga: Number(harga),
                 banner_url: savedBannerUrl,
                 status: status || 'ditinjau'
-            }
-        });
-
-        res.status(201).json({
-            message: "Penawaran jasa berhasil dibuat",
-            data: {
-                id: newServiceId,
-                judul,
-                harga: Number(harga),
-                banner_url: savedBannerUrl,
-                status: status || 'aktif'
             }
         });
     } catch (error) {
